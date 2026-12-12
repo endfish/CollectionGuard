@@ -33,9 +33,6 @@ public sealed class Plugin : IDalamudPlugin
     internal static IClientState ClientState { get; private set; } = null!;
 
     [PluginService]
-    internal static IFramework Framework { get; private set; } = null!;
-
-    [PluginService]
     internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
 
     [PluginService]
@@ -58,11 +55,11 @@ public sealed class Plugin : IDalamudPlugin
         this.SheetService = new CollectionSheetService(DataManager, Log);
         this.SheetService.EnsureLoaded();
         this.StateService = new StorageStateService(this.SheetService, Log);
-        this.StateService.Refresh(force: true);
 
         this.addonDiagnostics = new AddonDiagnostics(Log);
         this.scanner = new CollectionWindowScanner(
             AddonLifecycle,
+            ClientState,
             GameGui,
             this.SheetService,
             this.StateService,
@@ -84,7 +81,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.Draw += this.OnDraw;
         PluginInterface.UiBuilder.OpenConfigUi += this.OpenConfigWindow;
         PluginInterface.UiBuilder.OpenMainUi += this.OpenConfigWindow;
-        Framework.Update += this.OnFrameworkUpdate;
+        ClientState.Logout += this.OnLogout;
 
         Log.Information(UiText.Get("Initialized"));
         if (this.Configuration.NotifyOnLoad)
@@ -140,7 +137,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.Draw -= this.OnDraw;
         PluginInterface.UiBuilder.OpenConfigUi -= this.OpenConfigWindow;
         PluginInterface.UiBuilder.OpenMainUi -= this.OpenConfigWindow;
-        Framework.Update -= this.OnFrameworkUpdate;
+        ClientState.Logout -= this.OnLogout;
         this.scanner.Dispose();
         this.windowSystem.RemoveAllWindows();
         CommandManager.RemoveHandler(CommandName);
@@ -202,11 +199,7 @@ public sealed class Plugin : IDalamudPlugin
         this.ConfigWindow.Toggle();
     }
 
-    private void OnFrameworkUpdate(IFramework framework)
-    {
-        if (ClientState.IsLoggedIn)
-            this.StateService.Refresh();
-    }
+    private void OnLogout(int type, int code) => this.StateService.ClearSnapshot();
 
     private void OnDraw()
     {

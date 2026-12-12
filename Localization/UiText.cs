@@ -8,6 +8,7 @@ public static class UiText
             ["Title"] = ("已收藏提示", "Collection Guard"),
 
             ["MarkArmoireInDresser"] = ("幻化柜窗口里也标注“已在收藏柜”的装备", "Also mark armoire-stored items in the dresser window"),
+            ["ArmoireRefreshNotice"] = ("收藏柜数据未载入 · 请先打开收藏柜", "Open the armoire to show armoire markers."),
 
             // 悬停提示
             ["HintArmoireStored"] = ("该装备已在收藏柜中，无需重复存放。", "This item is already in your armoire."),

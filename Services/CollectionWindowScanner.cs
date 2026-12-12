@@ -36,6 +36,7 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
     ];
 
     private readonly IAddonLifecycle lifecycle;
+    private readonly IClientState clientState;
     private readonly IGameGui gameGui;
     private readonly CollectionSheetService sheets;
     private readonly StorageStateService state;
@@ -52,6 +53,7 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
 
     public CollectionWindowScanner(
         IAddonLifecycle lifecycle,
+        IClientState clientState,
         IGameGui gameGui,
         CollectionSheetService sheets,
         StorageStateService state,
@@ -59,6 +61,7 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
         IPluginLog log)
     {
         this.lifecycle = lifecycle;
+        this.clientState = clientState;
         this.gameGui = gameGui;
         this.sheets = sheets;
         this.state = state;
@@ -160,9 +163,10 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
     private ScannedWindow ScanArmoire(AddonArgs args)
     {
         var version = Interlocked.Increment(ref this.snapshotVersion);
-        if (args.Addon.IsNull || !args.Addon.IsVisible)
+        if (!this.clientState.IsLoggedIn || args.Addon.IsNull || !args.Addon.IsVisible)
             return ScannedWindow.Empty(StorageWindowKind.Armoire, ArmoireAddonName, version);
 
+        this.state.Refresh();
         var addon = (AddonCabinet*)args.Addon.Address;
         var list = addon->ItemList;
         var uiScale = ResolveUiScale(args);
@@ -251,21 +255,27 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
     private ScannedWindow ScanDresser(AddonArgs args)
     {
         var version = Interlocked.Increment(ref this.snapshotVersion);
-        if (args.Addon.IsNull || !args.Addon.IsVisible)
+        if (!this.clientState.IsLoggedIn || args.Addon.IsNull || !args.Addon.IsVisible)
             return ScannedWindow.Empty(StorageWindowKind.DresserPicker, DresserPickerAddonName, version);
+
+        this.state.Refresh();
+        if (!TryGetWindowRect(args, out var windowRect))
+            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "窗口几何校验失败");
+
+        var uiScale = ResolveUiScale(args);
+        ScannedWindow InvalidDresserList(string note)
+            => InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, note, windowRect, uiScale);
 
         var addon = (AddonMiragePrismPrismBoxCrystallize*)args.Addon.Address;
         var tree = addon->ItemTreeList;
         var list = (AtkComponentList*)tree;
-        var uiScale = ResolveUiScale(args);
         if (tree == null
             || list->ListLength is < 0 or > TreeItemCapacity
             || list->ScrollOffset < 0
             || !TryGetComponentRect(list, uiScale, out var listRect)
-            || !TryGetTreeContentRect(list, listRect, uiScale, out var contentRect)
-            || !TryGetWindowRect(args, out var windowRect))
+            || !TryGetTreeContentRect(list, listRect, uiScale, out var contentRect))
         {
-            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version,
+            return InvalidDresserList(
                 tree == null ? "树列表尚未载入" : $"树列表几何或计数校验失败：length={list->ListLength} first={list->FirstVisibleItemIndex} width={list->ItemWidth} height={list->ItemHeight} scroll={list->ScrollOffset} bar={list->IsScrollBarVisible}");
         }
 
@@ -274,22 +284,22 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
                 (ulong)itemVector.First, (ulong)itemVector.Last, (ulong)itemVector.End,
                 sizeof(nint), TreeItemCapacity, out var treeCount)
             || tree->ItemCount != treeCount)
-            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, $"树列表项数量校验失败：vector={treeCount} items={tree->ItemCount}");
+            return InvalidDresserList($"树列表项数量校验失败：vector={treeCount} items={tree->ItemCount}");
 
         if (tree->LayoutRefreshPending)
-            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "树列表正在更新布局");
+            return InvalidDresserList("树列表正在更新布局");
         if (tree->MaxScrollPosition > TreeItemCapacity * 200 || list->ScrollOffset > tree->MaxScrollPosition)
-            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "树列表滚动范围校验失败");
+            return InvalidDresserList("树列表滚动范围校验失败");
 
         var agent = (AgentMiragePrismPrismBox*)this.gameGui.GetAgentById((int)AgentId.MiragePrismPrismBox).Address;
         if (agent == null || !agent->IsDataLoaded || agent->Data == null)
-            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "候选装备数据未载入");
+            return InvalidDresserList("候选装备数据未载入");
 
         var data = agent->Data;
         var nativeCandidates = data->CrystallizeItems;
         var candidateCount = (int)data->CrystallizeItemCount;
         if (candidateCount < 0 || candidateCount > Math.Min(nativeCandidates.Length, DresserCandidateCapacity))
-            return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "候选装备数量越界");
+            return InvalidDresserList("候选装备数量越界");
         var candidates = new Candidate[candidateCount];
         var names = new Dictionary<string, HashSet<uint>>(StringComparer.Ordinal);
         for (var i = 0; i < candidateCount; i++)
@@ -323,9 +333,9 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
         {
             var item = itemVector[index].Value;
             if (item == null)
-                return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "树列表含空条目");
+                return InvalidDresserList("树列表含空条目");
             if ((item->State & TreeListItemState.Expanding) != 0)
-                return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "树列表正在展开或折叠");
+                return InvalidDresserList("树列表正在展开或折叠");
             if (item->IsHidden)
             {
                 metrics[index] = new LogicalRowMetric(0, true, false);
@@ -333,7 +343,7 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
             }
 
             if (item->Height is <= 1 or >= 200)
-                return InvalidSnapshot(StorageWindowKind.DresserPicker, DresserPickerAddonName, version, "树列表行高校验失败");
+                return InvalidDresserList("树列表行高校验失败");
             var height = item->Height;
             var heading = (item->Type & (TreeListItemType.Group | TreeListItemType.SectionHeader)) != 0;
             metrics[index] = new LogicalRowMetric(height, false, heading);
@@ -410,6 +420,7 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
             StateVersion = snapshot.Version,
             UpdatedAtTick = Environment.TickCount64,
             WindowRect = windowRect,
+            WindowScale = uiScale,
             ListRect = listRect,
             Rows = rows.ToArray(),
             Diagnostics = diagnostics.ToArray(),
@@ -505,13 +516,17 @@ public sealed unsafe class CollectionWindowScanner : IDisposable
         StorageWindowKind kind,
         string addonName,
         long version,
-        string note)
+        string note,
+        ScreenRect windowRect = default,
+        float windowScale = 1f)
         => new()
         {
             Kind = kind,
             AddonName = addonName,
             Version = version,
             UpdatedAtTick = Environment.TickCount64,
+            WindowRect = windowRect,
+            WindowScale = windowScale,
             Note = note,
             Summary = note,
             Diagnostics = new[] { note },

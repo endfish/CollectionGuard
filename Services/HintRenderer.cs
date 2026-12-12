@@ -5,12 +5,13 @@ using Dalamud.Bindings.ImGui;
 
 namespace CollectionGuard.Services;
 
-/// <summary>只绘制非交互色条；文字提示固定放在目标游戏窗口外侧。</summary>
+/// <summary>绘制非交互色条、悬停说明与收藏状态提示。</summary>
 public sealed class HintRenderer
 {
     private static readonly Vector4 DirectColor = new(1.00f, 0.82f, 0.35f, 1.00f);
     private static readonly Vector4 OutfitColor = new(1.00f, 0.36f, 0.25f, 1.00f);
     private static readonly Vector4 ArmoireColor = new(0.55f, 0.78f, 1.00f, 1.00f);
+    private static readonly Vector4 NoticeColor = new(1.00f, 0.86f, 0.52f, 1.00f);
     private static readonly Vector4 TooltipBackground = new(0.04f, 0.04f, 0.06f, 0.96f);
     private static readonly Vector4 TooltipBorder = new(1f, 1f, 1f, 0.25f);
 
@@ -36,12 +37,19 @@ public sealed class HintRenderer
         };
 
         var now = Environment.TickCount64;
+        if (!enabled || !window.IsFresh(now) || !window.WindowRect.IsValid)
+            return;
+
         var currentState = this.state.Current;
-        if (!enabled
-            || window.IsEmpty
-            || !window.IsFresh(now)
+        if (window.Kind == StorageWindowKind.DresserPicker
+            && this.configuration.MarkArmoireInDresser
+            && !currentState.ArmoireKnown)
+        {
+            DrawArmoireRefreshNotice(window);
+        }
+
+        if (window.IsEmpty
             || window.StateVersion != currentState.Version
-            || !window.WindowRect.IsValid
             || !window.ListRect.IsValid)
         {
             return;
@@ -89,6 +97,30 @@ public sealed class HintRenderer
             return;
 
         DrawTooltip(hint);
+    }
+
+    private static void DrawArmoireRefreshNotice(ScannedWindow window)
+    {
+        var rect = window.WindowRect;
+        var scale = window.WindowScale;
+        // 标题栏两侧为原生标题和窗口按钮留出空间。
+        var left = rect.Left + 124f * scale;
+        var right = rect.Right - 68f * scale;
+        if (right <= left)
+            return;
+
+        var text = UiText.Get("ArmoireRefreshNotice");
+        var fontSize = ImGui.GetFontSize();
+        var textWidth = ImGui.CalcTextSize(text).X;
+        if (textWidth <= 0f || fontSize <= 0f)
+            return;
+
+        var textScale = Math.Min(14f * scale / fontSize, (right - left) / textWidth);
+        var size = fontSize * textScale;
+        var position = new Vector2(right - textWidth * textScale, rect.Top + (34f * scale - size) * 0.5f);
+        var drawList = ImGui.GetForegroundDrawList();
+        drawList.AddText(ImGui.GetFont(), size, position + Vector2.One, ImGui.GetColorU32(TooltipBackground), text);
+        drawList.AddText(ImGui.GetFont(), size, position, ImGui.GetColorU32(NoticeColor), text);
     }
 
     private static IReadOnlyList<HintLine> BuildLines(ScannedRow row)

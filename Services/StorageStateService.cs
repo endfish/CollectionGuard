@@ -5,7 +5,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 
 namespace CollectionGuard.Services;
 
-/// <summary>以 250ms 周期复制原生数据，向绘制层只暴露不可变托管快照。</summary>
+/// <summary>由可见柜子列表按需刷新，最多每 250ms 复制一次原生数据。</summary>
 public sealed unsafe class StorageStateService
 {
     private const int DresserSlotCount = 800;
@@ -14,7 +14,7 @@ public sealed unsafe class StorageStateService
     private readonly CollectionSheetService sheets;
     private readonly IPluginLog log;
     private StorageSnapshot current = StorageSnapshot.Empty;
-    private long lastRefreshTick;
+    private long? lastRefreshTick;
     private long version;
     private bool armoireDisabled;
     private bool dresserDisabled;
@@ -57,10 +57,16 @@ public sealed unsafe class StorageStateService
         }
     }
 
-    public void Refresh(bool force = false)
+    public void ClearSnapshot()
+    {
+        this.lastRefreshTick = null;
+        Volatile.Write(ref this.current, StorageSnapshot.Empty);
+    }
+
+    public void Refresh()
     {
         var now = Environment.TickCount64;
-        if (!force && now - this.lastRefreshTick < RefreshIntervalMs)
+        if (this.lastRefreshTick is { } lastRefresh && now - lastRefresh < RefreshIntervalMs)
             return;
 
         this.lastRefreshTick = now;

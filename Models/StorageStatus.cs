@@ -105,6 +105,8 @@ public sealed record ScannedWindow
 
     public ScreenRect WindowRect { get; init; }
 
+    public float WindowScale { get; init; } = 1f;
+
     public ScreenRect ListRect { get; init; }
 
     public IReadOnlyList<ScannedRow> Rows { get; init; } = Array.Empty<ScannedRow>();
